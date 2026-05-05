@@ -46,16 +46,26 @@ class Authenticator:
             or CHATGPT_API_BASE
         )
 
-    def get_access_token(self) -> str:
-        auth_data = self._read_auth_file()
+    def _resolve_auth_file(self, auth_file: Optional[str] = None) -> str:
+        if not auth_file:
+            return self.auth_file
+        if os.path.isabs(auth_file):
+            return auth_file
+        return os.path.join(self.token_dir, auth_file)
+
+    def get_access_token(self, auth_file: Optional[str] = None) -> str:
+        resolved_auth_file = self._resolve_auth_file(auth_file)
+        auth_data = self._read_auth_file(resolved_auth_file)
         if auth_data:
             access_token = auth_data.get("access_token")
-            if access_token and not self._is_token_expired(auth_data, access_token):
+            if access_token and not self._is_token_expired(
+                auth_data, access_token, resolved_auth_file
+            ):
                 return access_token
             refresh_token = auth_data.get("refresh_token")
             if refresh_token:
                 try:
-                    refreshed = self._refresh_tokens(refresh_token)
+                    refreshed = self._refresh_tokens(refresh_token, resolved_auth_file)
                     return refreshed["access_token"]
                 except RefreshAccessTokenError as exc:
                     verbose_logger.warning(
@@ -64,15 +74,18 @@ class Authenticator:
 
         cooldown_remaining = self._get_device_code_cooldown_remaining(auth_data)
         if cooldown_remaining > 0:
-            token = self._wait_for_access_token(cooldown_remaining)
+            token = self._wait_for_access_token(
+                cooldown_remaining, resolved_auth_file
+            )
             if token:
                 return token
 
-        tokens = self._login_device_code()
+        tokens = self._login_device_code(resolved_auth_file)
         return tokens["access_token"]
 
-    def get_account_id(self) -> Optional[str]:
-        auth_data = self._read_auth_file()
+    def get_account_id(self, auth_file: Optional[str] = None) -> Optional[str]:
+        resolved_auth_file = self._resolve_auth_file(auth_file)
+        auth_data = self._read_auth_file(resolved_auth_file)
         if not auth_data:
             return None
         account_id = auth_data.get("account_id")
@@ -83,16 +96,16 @@ class Authenticator:
         derived = self._extract_account_id(id_token or access_token)
         if derived:
             auth_data["account_id"] = derived
-            self._write_auth_file(auth_data)
+            self._write_auth_file(auth_data, resolved_auth_file)
         return derived
 
     def _ensure_token_dir(self) -> None:
         if not os.path.exists(self.token_dir):
             os.makedirs(self.token_dir, exist_ok=True)
 
-    def _read_auth_file(self) -> Optional[Dict[str, Any]]:
+    def _read_auth_file(self, auth_file: Optional[str] = None) -> Optional[Dict[str, Any]]:
         try:
-            with open(self.auth_file, "r") as f:
+            with open(auth_file or self.auth_file, "r") as f:
                 return json.load(f)
         except IOError:
             return None
@@ -100,20 +113,27 @@ class Authenticator:
             verbose_logger.warning("Invalid ChatGPT auth file: %s", exc)
             return None
 
-    def _write_auth_file(self, data: Dict[str, Any]) -> None:
+    def _write_auth_file(
+        self, data: Dict[str, Any], auth_file: Optional[str] = None
+    ) -> None:
         try:
-            with open(self.auth_file, "w") as f:
+            with open(auth_file or self.auth_file, "w") as f:
                 json.dump(data, f)
         except IOError as exc:
             verbose_logger.error("Failed to write ChatGPT auth file: %s", exc)
 
-    def _is_token_expired(self, auth_data: Dict[str, Any], access_token: str) -> bool:
+    def _is_token_expired(
+        self,
+        auth_data: Dict[str, Any],
+        access_token: str,
+        auth_file: Optional[str] = None,
+    ) -> bool:
         expires_at = auth_data.get("expires_at")
         if expires_at is None:
             expires_at = self._get_expires_at(access_token)
             if expires_at:
                 auth_data["expires_at"] = expires_at
-                self._write_auth_file(auth_data)
+                self._write_auth_file(auth_data, auth_file)
         if expires_at is None:
             return True
         return time.time() >= float(expires_at) - TOKEN_EXPIRY_SKEW_SECONDS
@@ -148,17 +168,17 @@ class Authenticator:
                 return account_id
         return None
 
-    def _login_device_code(self) -> Dict[str, str]:
+    def _login_device_code(self, auth_file: Optional[str] = None) -> Dict[str, str]:
         cooldown_remaining = self._get_device_code_cooldown_remaining(
-            self._read_auth_file()
+            self._read_auth_file(auth_file)
         )
         if cooldown_remaining > 0:
-            token = self._wait_for_access_token(cooldown_remaining)
+            token = self._wait_for_access_token(cooldown_remaining, auth_file)
             if token:
                 return {"access_token": token}
 
         device_code = self._request_device_code()
-        self._record_device_code_request()
+        self._record_device_code_request(auth_file)
         print(  # noqa: T201
             "Sign in with ChatGPT using device code:\n"
             f"1) Visit {CHATGPT_DEVICE_VERIFY_URL}\n"
@@ -169,7 +189,7 @@ class Authenticator:
         auth_code = self._poll_for_authorization_code(device_code)
         tokens = self._exchange_code_for_tokens(auth_code)
         auth_data = self._build_auth_record(tokens)
-        self._write_auth_file(auth_data)
+        self._write_auth_file(auth_data, auth_file)
         return tokens
 
     def _request_device_code(self) -> Dict[str, str]:
@@ -299,7 +319,9 @@ class Authenticator:
             "id_token": data["id_token"],
         }
 
-    def _refresh_tokens(self, refresh_token: str) -> Dict[str, str]:
+    def _refresh_tokens(
+        self, refresh_token: str, auth_file: Optional[str] = None
+    ) -> Dict[str, str]:
         try:
             client = _get_httpx_client()
             resp = client.post(
@@ -338,7 +360,7 @@ class Authenticator:
             "id_token": id_token,
         }
         auth_data = self._build_auth_record(refreshed)
-        self._write_auth_file(auth_data)
+        self._write_auth_file(auth_data, auth_file)
         return refreshed
 
     def _build_auth_record(self, tokens: Dict[str, str]) -> Dict[str, Any]:
@@ -370,18 +392,22 @@ class Authenticator:
         remaining = DEVICE_CODE_COOLDOWN_SECONDS - elapsed
         return max(0.0, remaining)
 
-    def _record_device_code_request(self) -> None:
-        auth_data = self._read_auth_file() or {}
+    def _record_device_code_request(self, auth_file: Optional[str] = None) -> None:
+        auth_data = self._read_auth_file(auth_file) or {}
         auth_data["device_code_requested_at"] = time.time()
-        self._write_auth_file(auth_data)
+        self._write_auth_file(auth_data, auth_file)
 
-    def _wait_for_access_token(self, timeout_seconds: float) -> Optional[str]:
+    def _wait_for_access_token(
+        self, timeout_seconds: float, auth_file: Optional[str] = None
+    ) -> Optional[str]:
         deadline = time.time() + timeout_seconds
         while time.time() < deadline:
-            auth_data = self._read_auth_file()
+            auth_data = self._read_auth_file(auth_file)
             if auth_data:
                 access_token = auth_data.get("access_token")
-                if access_token and not self._is_token_expired(auth_data, access_token):
+                if access_token and not self._is_token_expired(
+                    auth_data, access_token, auth_file
+                ):
                     return access_token
             sleep_for = min(
                 DEVICE_CODE_POLL_SLEEP_SECONDS, max(0.0, deadline - time.time())

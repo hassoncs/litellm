@@ -294,3 +294,16 @@ def get_chatgpt_session_id(litellm_params: Optional[Any]) -> Optional[str]:
 
 def ensure_chatgpt_session_id(litellm_params: Optional[Any]) -> str:
     return get_chatgpt_session_id(litellm_params) or str(uuid4())
+
+
+def get_chatgpt_auth_file(litellm_params: Optional[Any]) -> Optional[str]:
+    params = _normalize_litellm_params(litellm_params)
+    value = params.get("chatgpt_auth_file")
+    if value:
+        return str(value)
+    metadata = params.get("metadata")
+    if isinstance(metadata, dict):
+        value = metadata.get("chatgpt_auth_file")
+        if value:
+            return str(value)
+    return None

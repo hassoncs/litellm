@@ -22,6 +22,7 @@ from ..common_utils import (
     CHATGPT_API_BASE,
     GetAccessTokenError,
     ensure_chatgpt_session_id,
+    get_chatgpt_auth_file,
     get_chatgpt_default_headers,
     get_chatgpt_default_instructions,
 )
@@ -42,8 +43,9 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         model: str,
         litellm_params: Optional[GenericLiteLLMParams],
     ) -> dict:
+        auth_file = get_chatgpt_auth_file(litellm_params)
         try:
-            access_token = self.authenticator.get_access_token()
+            access_token = self.authenticator.get_access_token(auth_file=auth_file)
         except GetAccessTokenError as e:
             raise AuthenticationError(
                 model=model,
@@ -51,7 +53,7 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
                 message=str(e),
             )
 
-        account_id = self.authenticator.get_account_id()
+        account_id = self.authenticator.get_account_id(auth_file=auth_file)
         session_id = ensure_chatgpt_session_id(litellm_params)
         default_headers = get_chatgpt_default_headers(
             access_token, account_id, session_id
