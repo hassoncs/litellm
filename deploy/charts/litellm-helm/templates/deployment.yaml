@@ -116,6 +116,12 @@ spec:
                   name: {{ include "redis.secretName" .Subcharts.redis }}
                   key: {{include "redis.secretPasswordKey" .Subcharts.redis }}
             {{- end }}
+            {{- if .Values.logLevel }}
+            # Injected before envVars so a user-set LITELLM_LOG in envVars wins
+            # (k8s resolves duplicate env names to the last entry).
+            - name: LITELLM_LOG
+              value: {{ .Values.logLevel | quote }}
+            {{- end }}
             {{- if .Values.envVars }}
             {{- range $key, $val := .Values.envVars }}
             - name: {{ $key }}
