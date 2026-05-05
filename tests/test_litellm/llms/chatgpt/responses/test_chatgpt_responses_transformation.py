@@ -78,12 +78,43 @@ class TestChatGPTResponsesAPITransformation:
             litellm_params=litellm_params,
         )
 
+        mock_auth_instance.get_access_token.assert_called_once_with(auth_file=None)
+        mock_auth_instance.get_account_id.assert_called_once_with(auth_file=None)
+
         assert headers["Authorization"] == "Bearer access-123"
         assert headers["ChatGPT-Account-Id"] == "acct-123"
         assert headers["originator"] == "custom-origin"
         assert headers["content-type"] == "application/json"
         assert headers["accept"] == "text/event-stream"
         assert headers["session_id"] == "session-123"
+
+    @patch("litellm.llms.chatgpt.responses.transformation.Authenticator")
+    def test_validate_environment_uses_configured_auth_file(
+        self, mock_authenticator_class
+    ):
+        mock_auth_instance = MagicMock()
+        mock_auth_instance.get_access_token.return_value = "access-456"
+        mock_auth_instance.get_account_id.return_value = "acct-456"
+        mock_authenticator_class.return_value = mock_auth_instance
+
+        config = ChatGPTResponsesAPIConfig()
+        headers = config.validate_environment(
+            headers={},
+            model="gpt-5.4",
+            litellm_params=GenericLiteLLMParams(
+                litellm_session_id="session-456",
+                chatgpt_auth_file="auth-openai-two.json",
+            ),
+        )
+
+        mock_auth_instance.get_access_token.assert_called_once_with(
+            auth_file="auth-openai-two.json"
+        )
+        mock_auth_instance.get_account_id.assert_called_once_with(
+            auth_file="auth-openai-two.json"
+        )
+        assert headers["Authorization"] == "Bearer access-456"
+        assert headers["ChatGPT-Account-Id"] == "acct-456"
 
     @pytest.mark.parametrize(
         "model_name",

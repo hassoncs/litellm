@@ -32,6 +32,18 @@ class TestChatGPTAuthenticator:
             token = authenticator.get_access_token()
             assert token == "token-123"
 
+    def test_get_access_token_from_configured_auth_file(self, authenticator):
+        future_time = time.time() + 3600
+        auth_data = json.dumps({"access_token": "token-456", "expires_at": future_time})
+
+        with patch("builtins.open", mock_open(read_data=auth_data)) as opened:
+            token = authenticator.get_access_token(auth_file="auth-openai-two.json")
+
+        assert token == "token-456"
+        opened.assert_called_with(
+            f"{authenticator.token_dir}/auth-openai-two.json", "r"
+        )
+
     def test_get_access_token_refresh(self, authenticator):
         past_time = time.time() - 10
         auth_data = json.dumps(
@@ -68,3 +80,22 @@ class TestChatGPTAuthenticator:
             assert account_id == "acct-123"
             mock_write.assert_called_once()
             assert mock_write.call_args[0][0]["account_id"] == "acct-123"
+
+    def test_get_account_id_uses_configured_auth_file(self, authenticator):
+        id_token = _make_jwt(
+            {"https://api.openai.com/auth": {"chatgpt_account_id": "acct-456"}}
+        )
+        auth_data = json.dumps({"id_token": id_token})
+
+        with (
+            patch("builtins.open", mock_open(read_data=auth_data)) as opened,
+            patch.object(authenticator, "_write_auth_file"),
+        ):
+            account_id = authenticator.get_account_id(
+                auth_file="auth-openai-three.json"
+            )
+
+        assert account_id == "acct-456"
+        opened.assert_called_once_with(
+            f"{authenticator.token_dir}/auth-openai-three.json", "r"
+        )
