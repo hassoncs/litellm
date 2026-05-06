@@ -25,6 +25,7 @@ class TestChatGPTResponsesAPITransformation:
         "model_name",
         [
             "chatgpt/gpt-5.4",
+            "chatgpt/gpt-5.5",
             "chatgpt/gpt-5.4-pro",
             "chatgpt/gpt-5.3-chat-latest",
             "chatgpt/gpt-5.3-instant",
@@ -137,6 +138,23 @@ class TestChatGPTResponsesAPITransformation:
         assert "reasoning.encrypted_content" in request["include"]
         assert request["instructions"].startswith("You are Codex, based on GPT-5.")
 
+    def test_hassoncs_subscription_models_are_in_model_cost_map(self):
+        cost_map_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "../../../../../model_prices_and_context_window.json")
+        )
+        with open(cost_map_path) as handle:
+            cost_map = json.load(handle)
+
+        model_info = cost_map["chatgpt/gpt-5.5"]
+        assert model_info["litellm_provider"] == "chatgpt"
+        assert model_info["mode"] == "responses"
+        assert model_info["supported_endpoints"] == ["/v1/responses"]
+
+        minimax_info = cost_map["openai/MiniMax-M2.7-highspeed"]
+        assert minimax_info["litellm_provider"] == "openai"
+        assert minimax_info["mode"] == "chat"
+        assert minimax_info["supports_reasoning"] is True
+
     @pytest.mark.parametrize(
         "model_name",
         [
@@ -232,3 +250,41 @@ class TestChatGPTResponsesAPITransformation:
         )
 
         assert parsed.output_text == "Hello!"
+
+    def test_chatgpt_sse_response_reconstructs_missing_completed_output(self):
+        config = ChatGPTResponsesAPIConfig()
+        response_payload = {
+            "id": "resp_test",
+            "object": "response",
+            "created_at": 1700000000,
+            "status": "completed",
+            "model": "gpt-5.4",
+            "output": [],
+        }
+        sse_body = "\n".join(
+            [
+                "data: "
+                + json.dumps(
+                    {
+                        "type": "response.output_text.done",
+                        "output_index": 0,
+                        "text": "Hello from stream!",
+                    }
+                ),
+                f"data: {json.dumps({'type': 'response.completed', 'response': response_payload})}",
+                "data: [DONE]",
+                "",
+            ]
+        )
+        raw_response = httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text=sse_body
+        )
+        logging_obj = MagicMock()
+
+        parsed = config.transform_response_api_response(
+            model="chatgpt/gpt-5.4",
+            raw_response=raw_response,
+            logging_obj=logging_obj,
+        )
+
+        assert parsed.output_text == "Hello from stream!"

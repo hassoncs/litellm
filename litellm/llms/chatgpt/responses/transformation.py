@@ -1,5 +1,5 @@
 import json
-from typing import Any, Optional
+from typing import Any, Dict, List, Optional
 
 from litellm.constants import STREAM_SSE_DONE_STRING
 from litellm.exceptions import AuthenticationError
@@ -136,6 +136,8 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
 
         completed_response = None
         error_message = None
+        output_items_by_index: Dict[int, Any] = {}
+        output_text_by_index: Dict[int, str] = {}
         for chunk in body_text.splitlines():
             stripped_chunk = CustomStreamWrapper._strip_sse_data_from_chunk(chunk)
             if not stripped_chunk:
@@ -152,6 +154,18 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
             if not isinstance(parsed_chunk, dict):
                 continue
             event_type = parsed_chunk.get("type")
+            if event_type == ResponsesAPIStreamEvents.OUTPUT_ITEM_DONE:
+                item = parsed_chunk.get("item")
+                output_index = parsed_chunk.get("output_index", 0)
+                if isinstance(item, dict):
+                    output_items_by_index[int(output_index or 0)] = item
+                continue
+            if event_type == ResponsesAPIStreamEvents.OUTPUT_TEXT_DONE:
+                output_index = parsed_chunk.get("output_index", 0)
+                text = parsed_chunk.get("text")
+                if isinstance(text, str):
+                    output_text_by_index[int(output_index or 0)] = text
+                continue
             if event_type == ResponsesAPIStreamEvents.RESPONSE_COMPLETED:
                 response_payload = parsed_chunk.get("response")
                 if isinstance(response_payload, dict):
@@ -160,6 +174,28 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
                         response_payload["created_at"] = _safe_convert_created_field(
                             response_payload["created_at"]
                         )
+                    if not response_payload.get("output"):
+                        output_items: List[Any] = [
+                            output_items_by_index[index]
+                            for index in sorted(output_items_by_index)
+                        ]
+                        if not output_items and output_text_by_index:
+                            output_items = [
+                                {
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "content": [
+                                        {
+                                            "type": "output_text",
+                                            "text": output_text_by_index[index],
+                                            "annotations": [],
+                                        }
+                                    ],
+                                }
+                                for index in sorted(output_text_by_index)
+                            ]
+                        if output_items:
+                            response_payload["output"] = output_items
                     try:
                         completed_response = ResponsesAPIResponse(**response_payload)
                     except Exception:

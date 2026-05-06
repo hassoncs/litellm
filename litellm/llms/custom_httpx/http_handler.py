@@ -575,6 +575,9 @@ class AsyncHTTPHandler:
         try:
             if timeout is None:
                 timeout = self.timeout
+            if "chatgpt.com/backend-api/codex" in url:
+                if isinstance(json, dict):
+                    json = {**json, "stream": True}
 
             # Prepare data/content parameters to prevent httpx DeprecationWarning (memory leak fix)
             request_data, request_content = _prepare_request_data_and_content(
@@ -1113,6 +1116,10 @@ class HTTPHandler:
         logging_obj: Optional[LiteLLMLoggingObject] = None,
     ):
         try:
+            if "chatgpt.com/backend-api/codex" in url:
+                if isinstance(json, dict):
+                    json = {**json, "stream": True}
+
             # Prepare data/content parameters to prevent httpx DeprecationWarning (memory leak fix)
             request_data, request_content = _prepare_request_data_and_content(
                 data, content

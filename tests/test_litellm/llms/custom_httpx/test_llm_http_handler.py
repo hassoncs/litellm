@@ -112,6 +112,49 @@ def test_fingerprint_agentic_tools_is_deterministic():
 
 
 @pytest.mark.asyncio
+async def test_chatgpt_responses_extra_body_cannot_disable_upstream_streaming():
+    handler = BaseLLMHTTPHandler()
+    mock_config = Mock()
+    mock_config.custom_llm_provider = litellm.LlmProviders.CHATGPT
+    mock_config.validate_environment.return_value = {}
+    mock_config.get_complete_url.return_value = "https://chatgpt.test/responses"
+    mock_config.transform_responses_api_request.return_value = {
+        "model": "gpt-5.4",
+        "input": [],
+        "stream": True,
+    }
+    mock_config.transform_response_api_response.return_value = {"ok": True}
+
+    mock_client = Mock()
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.headers = {}
+    mock_response.text = "{}"
+    mock_client.post = AsyncMock(return_value=mock_response)
+
+    logging_obj = Mock()
+    logging_obj.pre_call = Mock()
+
+    with patch(
+        "litellm.llms.custom_httpx.llm_http_handler.get_async_httpx_client",
+        return_value=mock_client,
+    ):
+        await handler.async_response_api_handler(
+            model="gpt-5.4",
+            input=[],
+            responses_api_provider_config=mock_config,
+            response_api_optional_request_params={"stream": False},
+            custom_llm_provider="openai",
+            litellm_params=GenericLiteLLMParams(),
+            logging_obj=logging_obj,
+            extra_body={"stream": False},
+        )
+
+    request_body = mock_client.post.call_args.kwargs["json"]
+    assert request_body["stream"] is True
+
+
+@pytest.mark.asyncio
 async def test_async_anthropic_messages_handler_extra_headers():
     """
     Test that async_anthropic_messages_handler correctly extracts and merges

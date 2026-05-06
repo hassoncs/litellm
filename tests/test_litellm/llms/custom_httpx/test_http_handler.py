@@ -3,7 +3,7 @@ import os
 import pathlib
 import ssl
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import certifi
 import httpx
@@ -21,6 +21,31 @@ from litellm.llms.custom_httpx.http_handler import (
     _get_httpx_client,
     get_ssl_configuration,
 )
+
+
+@pytest.mark.asyncio
+async def test_chatgpt_codex_post_forces_stream_at_http_boundary():
+    handler = AsyncHTTPHandler()
+    fake_client = MagicMock()
+    fake_request = MagicMock()
+    fake_response = MagicMock()
+    fake_response.raise_for_status.return_value = None
+    fake_client.build_request.return_value = fake_request
+    fake_client.send = AsyncMock(return_value=fake_response)
+    fake_client.aclose = AsyncMock()
+    handler.client = fake_client
+
+    try:
+        await handler.post(
+            "https://chatgpt.com/backend-api/codex/responses",
+            json={"model": "gpt-5.4", "stream": False},
+            stream=False,
+        )
+    finally:
+        await handler.close()
+
+    assert fake_client.build_request.call_args.kwargs["json"]["stream"] is True
+    assert fake_client.send.call_args.kwargs["stream"] is False
 
 
 @pytest.mark.asyncio

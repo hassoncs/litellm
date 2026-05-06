@@ -2244,6 +2244,17 @@ class BaseLLMHTTPHandler:
 
         if extra_body:
             data.update(extra_body)
+        config_provider = getattr(
+            getattr(responses_api_provider_config, "custom_llm_provider", None),
+            "value",
+            getattr(responses_api_provider_config, "custom_llm_provider", None),
+        )
+        if (
+            custom_llm_provider == litellm.LlmProviders.CHATGPT.value
+            or config_provider == litellm.LlmProviders.CHATGPT.value
+            or "chatgpt.com/backend-api/codex" in api_base
+        ):
+            data["stream"] = True
 
         # Preserve the OpenAI-style request context (not sent to the provider) for streaming
         # hooks/metadata; the streaming iterator now consumes this to run deployment hooks
@@ -2390,6 +2401,17 @@ class BaseLLMHTTPHandler:
 
         if extra_body:
             data.update(extra_body)
+        config_provider = getattr(
+            getattr(responses_api_provider_config, "custom_llm_provider", None),
+            "value",
+            getattr(responses_api_provider_config, "custom_llm_provider", None),
+        )
+        if (
+            custom_llm_provider == litellm.LlmProviders.CHATGPT.value
+            or config_provider == litellm.LlmProviders.CHATGPT.value
+            or "chatgpt.com/backend-api/codex" in api_base
+        ):
+            data["stream"] = True
 
         # Preserve the OpenAI-style request context (not sent to the provider) for streaming
         # hooks/metadata; the streaming iterator now consumes this to run deployment hooks
@@ -5103,7 +5125,10 @@ class BaseLLMHTTPHandler:
     ):
         status_code = getattr(e, "status_code", 500)
         error_headers = getattr(e, "headers", None)
-        if isinstance(e, httpx.HTTPStatusError):
+        if hasattr(e, "text") and isinstance(e, httpx.HTTPStatusError):
+            error_text = getattr(e, "text", str(e))
+            status_code = getattr(e, "status_code", e.response.status_code)
+        elif isinstance(e, httpx.HTTPStatusError):
             error_text = e.response.text
             status_code = e.response.status_code
         else:

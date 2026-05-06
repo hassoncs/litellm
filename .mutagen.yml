@@ -1,0 +1,34 @@
+sync:
+  defaults:
+    ignore:
+      vcs: true
+      paths:
+        - .git
+        - .git/**
+        - .venv
+        - .venv/**
+        - venv
+        - venv/**
+        - node_modules
+        - node_modules/**
+        - ui/litellm-dashboard/node_modules
+        - ui/litellm-dashboard/node_modules/**
+        - __pycache__
+        - __pycache__/**
+        - "*.pyc"
+        - dist
+        - dist/**
+        - build
+        - build/**
+        - .next
+        - .next/**
+        - .turbo
+        - .turbo/**
+        - .pytest_cache
+        - .pytest_cache/**
+        - .mypy_cache
+        - .mypy_cache/**
+        - .ruff_cache
+        - .ruff_cache/**
+        - .DS_Store
+        - "*.log"
