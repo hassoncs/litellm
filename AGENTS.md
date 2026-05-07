@@ -222,6 +222,7 @@ When opening issues or pull requests, follow these templates:
 - Main documentation: https://docs.litellm.ai/ (source: [BerriAI/litellm-docs](https://github.com/BerriAI/litellm-docs))
 - Provider-specific docs: https://docs.litellm.ai/docs/providers/
 - Admin UI for testing proxy features
+- Active LiteLLM service now runs on the Mac mini as launch agent `com.hassoncs.litellm` from `/Users/radbot/Services/litellm`; use `scripts/macmini-source-sync.sh` for sync, status, health, smoke, logs, and restart.
 
 ## WHEN IN DOUBT
 
