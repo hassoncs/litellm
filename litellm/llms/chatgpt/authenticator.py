@@ -134,9 +134,43 @@ class Authenticator:
             if expires_at:
                 auth_data["expires_at"] = expires_at
                 self._write_auth_file(auth_data, auth_file)
+        else:
+            expires_at = self._normalize_expires_at(
+                expires_at, access_token, auth_data, auth_file
+            )
         if expires_at is None:
             return True
         return time.time() >= float(expires_at) - TOKEN_EXPIRY_SKEW_SECONDS
+
+    def _normalize_expires_at(
+        self,
+        expires_at: Any,
+        access_token: str,
+        auth_data: Dict[str, Any],
+        auth_file: Optional[str] = None,
+    ) -> Optional[int]:
+        try:
+            normalized = float(expires_at)
+        except (TypeError, ValueError):
+            return None
+
+        should_write = False
+        # OpenCode stores OAuth expiry in milliseconds. LiteLLM compares with
+        # time.time() seconds, so normalize imported records before routing.
+        if normalized > 10_000_000_000:
+            normalized = normalized / 1000
+            should_write = True
+
+        token_expires_at = self._get_expires_at(access_token)
+        if token_expires_at is not None and float(token_expires_at) < normalized:
+            normalized = float(token_expires_at)
+            should_write = True
+
+        normalized_int = int(normalized)
+        if should_write and auth_data.get("expires_at") != normalized_int:
+            auth_data["expires_at"] = normalized_int
+            self._write_auth_file(auth_data, auth_file)
+        return normalized_int
 
     def _get_expires_at(self, token: str) -> Optional[int]:
         claims = self._decode_jwt_claims(token)

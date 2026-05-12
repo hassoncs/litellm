@@ -66,6 +66,50 @@ class TestChatGPTAuthenticator:
             token = authenticator.get_access_token()
             assert token == "token-new"
 
+    def test_get_access_token_normalizes_millisecond_expiry(self, authenticator):
+        future_time_seconds = int(time.time() + 3600)
+        auth_data = json.dumps(
+            {
+                "access_token": _make_jwt({"exp": future_time_seconds}),
+                "expires_at": future_time_seconds * 1000,
+            }
+        )
+
+        with (
+            patch("builtins.open", mock_open(read_data=auth_data)),
+            patch.object(authenticator, "_write_auth_file") as mock_write,
+        ):
+            token = authenticator.get_access_token()
+
+        assert token == _make_jwt({"exp": future_time_seconds})
+        mock_write.assert_called_once()
+        assert mock_write.call_args[0][0]["expires_at"] == future_time_seconds
+
+    def test_get_access_token_refreshes_when_jwt_expired_despite_future_file_expiry(
+        self, authenticator
+    ):
+        expired_token = _make_jwt({"exp": int(time.time() - 10)})
+        auth_data = json.dumps(
+            {
+                "access_token": expired_token,
+                "refresh_token": "refresh-123",
+                "expires_at": int((time.time() + 3600) * 1000),
+            }
+        )
+        refreshed = {
+            "access_token": "token-new",
+            "refresh_token": "refresh-123",
+            "id_token": "id-123",
+        }
+
+        with (
+            patch("builtins.open", mock_open(read_data=auth_data)),
+            patch.object(authenticator, "_refresh_tokens", return_value=refreshed),
+        ):
+            token = authenticator.get_access_token()
+
+        assert token == "token-new"
+
     def test_get_account_id_from_id_token(self, authenticator):
         id_token = _make_jwt(
             {"https://api.openai.com/auth": {"chatgpt_account_id": "acct-123"}}
