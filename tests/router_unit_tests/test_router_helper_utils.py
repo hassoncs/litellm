@@ -2306,3 +2306,39 @@ def test_get_router_model_info_with_deployment_object():
     # Verify we got valid model info back
     assert model_info is not None
     assert isinstance(model_info, dict)
+
+
+def test_get_router_model_info_uses_custom_info_for_unmapped_openai_compat_model():
+    """Custom OpenAI-compatible deployments can provide their own model metadata."""
+    router = Router(
+        model_list=[
+            {
+                "model_name": "opencode-go/kimi-k2.6",
+                "litellm_params": {
+                    "model": "openai/kimi-k2.6",
+                    "api_base": "https://example.invalid/v1",
+                    "api_key": "test-key",
+                },
+                "model_info": {
+                    "id": "opencode-go/kimi-k2.6:test",
+                    "base_model": "kimi-k2.6",
+                    "max_input_tokens": 262144,
+                    "max_output_tokens": 16384,
+                    "input_cost_per_token": 0.00000095,
+                    "output_cost_per_token": 0.000004,
+                },
+            }
+        ]
+    )
+
+    deployment = router.get_deployment(model_id="opencode-go/kimi-k2.6:test")
+    assert deployment is not None
+
+    model_info = router.get_router_model_info(
+        deployment=deployment,
+        received_model_name="opencode-go/kimi-k2.6",
+    )
+
+    assert model_info["max_input_tokens"] == 262144
+    assert model_info["max_output_tokens"] == 16384
+    assert model_info["input_cost_per_token"] == 0.00000095

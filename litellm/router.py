@@ -8199,10 +8199,15 @@ class Router:
         else:
             model_info_name = model
 
-        model_info = litellm.get_model_info(model=model_info_name)
-
         ## CHECK USER SET MODEL INFO
         user_model_info = deployment.get("model_info") or {}
+
+        try:
+            model_info = litellm.get_model_info(model=model_info_name)
+        except Exception:
+            if user_model_info:
+                return cast(ModelMapInfo, user_model_info.copy())
+            raise
 
         if model_info is not None:
             model_info.update(cast(ModelInfo, user_model_info))
