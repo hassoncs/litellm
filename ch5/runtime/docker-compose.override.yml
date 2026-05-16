@@ -1,0 +1,12 @@
+services:
+  litellm:
+    entrypoint: ["sh", "-lc"]
+    command: ["litellm --config=/app/config.yaml --port 4000"]
+    environment:
+      LITELLM_NON_ROOT: "true"
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./chatgpt-pro:/app/chatgpt-pro
+      - ./patches:/app/patches:ro
+      - ../../litellm:/app/.venv/lib/python3.13/site-packages/litellm:ro
+      - ../../model_prices_and_context_window.json:/app/model_prices_and_context_window.json:ro

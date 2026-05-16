@@ -71,7 +71,10 @@ class TestChatGPTResponsesAPITransformation:
         mock_authenticator_class.return_value = mock_auth_instance
 
         config = ChatGPTResponsesAPIConfig()
-        litellm_params = GenericLiteLLMParams(litellm_session_id="session-123")
+        litellm_params = GenericLiteLLMParams(
+            litellm_session_id="session-123",
+            chatgpt_auth_file="auth-openai-two.json",
+        )
         headers = config.validate_environment(
             headers={"originator": "custom-origin"},
             model="gpt-5.2",
@@ -84,6 +87,131 @@ class TestChatGPTResponsesAPITransformation:
         assert headers["content-type"] == "application/json"
         assert headers["accept"] == "text/event-stream"
         assert headers["session_id"] == "session-123"
+        mock_auth_instance.get_access_token.assert_called_once_with(
+            auth_file="auth-openai-two.json"
+        )
+        mock_auth_instance.get_account_id.assert_called_once_with(
+            auth_file="auth-openai-two.json"
+        )
+
+    def test_chatgpt_non_stream_sse_rebuilds_output_items(self):
+        config = ChatGPTResponsesAPIConfig()
+        response_payload = {
+            "id": "resp_test",
+            "object": "response",
+            "created_at": 1700000000,
+            "status": "completed",
+            "model": "gpt-5.3-codex",
+            "output": [],
+        }
+        sse_body = "\n".join(
+            [
+                "data: "
+                + json.dumps(
+                    {
+                        "type": "response.output_text.done",
+                        "output_index": 0,
+                        "text": "Hello from rebuilt output",
+                    }
+                ),
+                f"data: {json.dumps({'type': 'response.completed', 'response': response_payload})}",
+                "data: [DONE]",
+                "",
+            ]
+        )
+        raw_response = httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text=sse_body
+        )
+        logging_obj = MagicMock()
+
+        parsed = config.transform_response_api_response(
+            model="chatgpt/gpt-5.3-codex",
+            raw_response=raw_response,
+            logging_obj=logging_obj,
+        )
+
+        assert parsed.output_text == "Hello from rebuilt output"
+
+    def test_chatgpt_normalizes_string_input_to_response_input_list(self):
+        config = ChatGPTResponsesAPIConfig()
+
+        request = config.transform_responses_api_request(
+            model="chatgpt/gpt-5.4",
+            input="hello",
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+
+        assert request["input"] == [
+            {
+                "role": "user",
+                "content": [{"type": "input_text", "text": "hello"}],
+            }
+        ]
+        assert request["stream"] is True
+
+    def test_chatgpt_sanitizes_invalid_response_input_names(self):
+        config = ChatGPTResponsesAPIConfig()
+
+        request = config.transform_responses_api_request(
+            model="chatgpt/gpt-5.4",
+            input=[
+                {
+                    "type": "function_call",
+                    "call_id": "call_123",
+                    "name": 'task(category="deep")',
+                    "arguments": "{}",
+                },
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": "continue",
+                        }
+                    ],
+                },
+            ],
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+
+        assert request["input"][0]["name"] == "task_category_deep"
+
+    def test_chatgpt_keeps_valid_response_input_names(self):
+        config = ChatGPTResponsesAPIConfig()
+
+        request = config.transform_responses_api_request(
+            model="chatgpt/gpt-5.4",
+            input=[
+                {
+                    "type": "function_call",
+                    "call_id": "call_123",
+                    "name": "task_deep-1",
+                    "arguments": "{}",
+                }
+            ],
+            response_api_optional_request_params={},
+            litellm_params=GenericLiteLLMParams(),
+            headers={},
+        )
+
+        assert request["input"][0]["name"] == "task_deep-1"
+
+    def test_chatgpt_responses_does_not_fake_stream(self):
+        config = ChatGPTResponsesAPIConfig()
+
+        assert (
+            config.should_fake_stream(
+                model="chatgpt/gpt-5.4",
+                stream=True,
+                custom_llm_provider="chatgpt",
+            )
+            is False
+        )
 
     @pytest.mark.parametrize(
         "model_name",

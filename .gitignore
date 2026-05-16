@@ -2,6 +2,16 @@
 .venv
 .venv_policy_test
 .env
+__pycache__/
+*.pyc
+.hush
+.hush.local
+.hush.local.bak-*
+.hush.encrypted
+.hush.local.encrypted
+.hush.decrypted
+.mutagen/
+mutagen.yml.lock
 .claude
 .newenv
 newenv/*

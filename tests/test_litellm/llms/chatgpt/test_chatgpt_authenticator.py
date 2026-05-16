@@ -1,11 +1,13 @@
 import base64
 import json
+import os
 import time
 from unittest.mock import mock_open, patch
 
 import pytest
 
 from litellm.llms.chatgpt.authenticator import Authenticator
+from litellm.llms.chatgpt.common_utils import GetAccessTokenError, RefreshAccessTokenError
 
 
 def _make_jwt(payload: dict) -> str:
@@ -53,6 +55,47 @@ class TestChatGPTAuthenticator:
         ):
             token = authenticator.get_access_token()
             assert token == "token-new"
+
+    def test_get_access_token_uses_named_auth_file(self, authenticator):
+        future_time = time.time() + 3600
+        auth_data = json.dumps({"access_token": "token-123", "expires_at": future_time})
+
+        with (
+            patch("builtins.open", mock_open(read_data=auth_data)) as mocked_open,
+            patch.object(authenticator, "token_dir", "/tmp/chatgpt"),
+        ):
+            token = authenticator.get_access_token("auth-openai-two.json")
+            assert token == "token-123"
+            mocked_open.assert_any_call("/tmp/chatgpt/auth-openai-two.json", "r")
+
+    def test_get_access_token_fails_fast_without_interactive_device_login(
+        self, authenticator
+    ):
+        past_time = time.time() - 10
+        auth_data = json.dumps(
+            {
+                "access_token": "token-old",
+                "refresh_token": "refresh-123",
+                "expires_at": past_time,
+            }
+        )
+
+        with (
+            patch("builtins.open", mock_open(read_data=auth_data)),
+            patch.dict(os.environ, {"CHATGPT_ALLOW_DEVICE_CODE_LOGIN": "0"}),
+            patch.object(
+                authenticator,
+                "_refresh_tokens",
+                side_effect=RefreshAccessTokenError(
+                    message="Refresh token failed: boom",
+                    status_code=401,
+                ),
+            ),
+            patch.object(authenticator, "_wait_for_access_token") as wait_for_token,
+            pytest.raises(GetAccessTokenError, match="interactive device-code login is disabled"),
+        ):
+            authenticator.get_access_token("auth-openai-two.json")
+        wait_for_token.assert_not_called()
 
     def test_get_account_id_from_id_token(self, authenticator):
         id_token = _make_jwt(

@@ -15,6 +15,7 @@ from litellm.llms.custom_httpx.llm_http_handler import (
     BaseLLMHTTPHandler,
     _google_genai_streaming_hidden_params,
 )
+from litellm.llms.chatgpt.responses.transformation import ChatGPTResponsesAPIConfig
 from litellm.types.router import GenericLiteLLMParams
 
 
@@ -109,6 +110,53 @@ def test_fingerprint_agentic_tools_is_deterministic():
     assert handler._fingerprint_agentic_tools(
         tools_a
     ) == handler._fingerprint_agentic_tools(tools_b)
+
+
+def test_normalize_provider_specific_responses_request_chatgpt():
+    handler = BaseLLMHTTPHandler()
+
+    normalized = handler._normalize_provider_specific_responses_request(
+        custom_llm_provider="chatgpt",
+        data={"input": "hello", "stream": False, "model": "gpt-5.4"},
+    )
+
+    assert normalized["stream"] is True
+    assert normalized["input"] == [
+        {
+            "role": "user",
+            "content": [{"type": "input_text", "text": "hello"}],
+        }
+    ]
+
+
+def test_normalize_provider_specific_responses_request_non_chatgpt_passthrough():
+    handler = BaseLLMHTTPHandler()
+    original = {"input": "hello", "stream": False, "model": "gpt-5.4"}
+
+    normalized = handler._normalize_provider_specific_responses_request(
+        custom_llm_provider="openai",
+        data=original,
+    )
+
+    assert normalized == original
+
+
+def test_normalize_provider_specific_responses_request_uses_backend_config():
+    handler = BaseLLMHTTPHandler()
+
+    normalized = handler._normalize_provider_specific_responses_request(
+        custom_llm_provider="openai",
+        responses_api_provider_config=ChatGPTResponsesAPIConfig(),
+        data={"input": "hello", "stream": False, "model": "gpt-5.4"},
+    )
+
+    assert normalized["stream"] is True
+    assert normalized["input"] == [
+        {
+            "role": "user",
+            "content": [{"type": "input_text", "text": "hello"}],
+        }
+    ]
 
 
 @pytest.mark.asyncio

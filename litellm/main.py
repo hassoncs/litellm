@@ -958,6 +958,16 @@ def responses_api_bridge_check(
 ) -> Tuple[dict, str]:
     model_info: Dict[str, Any] = {}
 
+    # ChatGPT-backed models in LiteLLM are implemented on the Responses API even
+    # when callers hit /v1/chat/completions through an alias like
+    # openai/gpt-5.4. Bridge them eagerly so they do not fall through to the
+    # OpenAI chat-completions client, which appends /chat/completions to the
+    # ChatGPT backend base URL.
+    if custom_llm_provider == "chatgpt":
+        model = model.replace("responses/", "")
+        model_info["mode"] = "responses"
+        return model_info, model
+
     # Global flag: route ALL OpenAI chat completions through Responses API.
     # Returns early with minimal model_info; callers only inspect the "mode" key.
     if litellm.route_all_chat_openai_to_responses and custom_llm_provider == "openai":

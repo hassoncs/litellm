@@ -181,6 +181,32 @@ def _google_genai_streaming_hidden_params(
 
 
 class BaseLLMHTTPHandler:
+    @staticmethod
+    def _normalize_provider_specific_responses_request(
+        *,
+        custom_llm_provider: str,
+        responses_api_provider_config: Optional[BaseResponsesAPIConfig] = None,
+        data: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Enforce provider-specific request contracts after all request merges."""
+        provider = custom_llm_provider
+        if responses_api_provider_config is not None:
+            provider = responses_api_provider_config.custom_llm_provider.value
+
+        if provider != "chatgpt":
+            return data
+
+        from litellm.llms.chatgpt.responses.transformation import (
+            ChatGPTResponsesAPIConfig,
+        )
+
+        normalized = dict(data)
+        normalized["stream"] = True
+        normalized["input"] = ChatGPTResponsesAPIConfig.normalize_chatgpt_input(
+            normalized.get("input")
+        )
+        return normalized
+
     async def _make_common_async_call(
         self,
         async_httpx_client: AsyncHTTPHandler,
@@ -2244,6 +2270,11 @@ class BaseLLMHTTPHandler:
 
         if extra_body:
             data.update(extra_body)
+        data = self._normalize_provider_specific_responses_request(
+            custom_llm_provider=custom_llm_provider,
+            responses_api_provider_config=responses_api_provider_config,
+            data=data,
+        )
 
         # Preserve the OpenAI-style request context (not sent to the provider) for streaming
         # hooks/metadata; the streaming iterator now consumes this to run deployment hooks
@@ -2390,6 +2421,11 @@ class BaseLLMHTTPHandler:
 
         if extra_body:
             data.update(extra_body)
+        data = self._normalize_provider_specific_responses_request(
+            custom_llm_provider=custom_llm_provider,
+            responses_api_provider_config=responses_api_provider_config,
+            data=data,
+        )
 
         # Preserve the OpenAI-style request context (not sent to the provider) for streaming
         # hooks/metadata; the streaming iterator now consumes this to run deployment hooks
