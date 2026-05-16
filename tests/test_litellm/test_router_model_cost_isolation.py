@@ -7,8 +7,10 @@ and one has explicit zero-cost pricing in model_info, the other deployment
 should still use the built-in pricing.
 """
 
+import copy
 import os
 import sys
+from unittest.mock import patch
 
 import pytest
 
@@ -19,6 +21,81 @@ sys.path.insert(
 import litellm
 from litellm import Router
 from litellm.types.router import Deployment, LiteLLM_Params, ModelInfo
+
+
+def test_backend_alias_preserves_backend_provider_for_public_model_info():
+    """
+    Public-facing deployments can use OpenAI pricing/base_model while the backend
+    route is a different provider. The shared backend key must keep the backend
+    provider, or router pre-call model-info checks reject it as unmapped.
+    """
+    backend_model = "chatgpt/gpt-5.4"
+    original_backend_info = copy.deepcopy(litellm.model_cost.get(backend_model))
+
+    try:
+        litellm.register_model(
+            model_cost={
+                backend_model: {
+                    "litellm_provider": "chatgpt",
+                    "max_input_tokens": 1050000,
+                    "max_output_tokens": 128000,
+                    "max_tokens": 128000,
+                    "mode": "responses",
+                    "input_cost_per_token": 0,
+                    "output_cost_per_token": 0,
+                }
+            }
+        )
+
+        with patch(
+            "litellm.llms.chatgpt.authenticator.Authenticator.get_access_token",
+            return_value="fake-token",
+        ):
+            router = Router(
+                model_list=[
+                    {
+                        "model_name": "openai/gpt-5.4",
+                        "litellm_params": {
+                            "model": backend_model,
+                            "api_key": "fake-key",
+                        },
+                        "model_info": {
+                            "id": "openai-gpt-5-4-chatgpt-slot-1",
+                            "base_model": "openai/gpt-5.4",
+                            "litellm_provider": "openai",
+                            "mode": "responses",
+                            "input_cost_per_token": 0.0000025,
+                            "output_cost_per_token": 0.000015,
+                        },
+                    }
+                ]
+            )
+
+            backend_info = litellm.get_model_info(
+                model=backend_model,
+                custom_llm_provider="chatgpt",
+            )
+            assert backend_info["litellm_provider"] == "chatgpt"
+
+            deployment = router.get_deployment(model_id="openai-gpt-5-4-chatgpt-slot-1")
+            assert deployment is not None
+            router_model_info = router.get_router_model_info(
+                deployment=deployment.to_json(),
+                received_model_name="openai/gpt-5.4",
+            )
+            assert router_model_info["litellm_provider"] == "openai"
+
+            backend_info = litellm.get_model_info(
+                model=backend_model,
+                custom_llm_provider="chatgpt",
+            )
+            assert backend_info["litellm_provider"] == "chatgpt"
+    finally:
+        if original_backend_info is None:
+            litellm.model_cost.pop(backend_model, None)
+        else:
+            litellm.model_cost[backend_model] = original_backend_info
+        litellm.utils._invalidate_model_cost_lowercase_map()
 
 
 def test_should_not_pollute_shared_key_with_zero_cost_pricing():

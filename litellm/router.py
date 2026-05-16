@@ -222,6 +222,16 @@ class RoutingArgs(enum.Enum):
     ttl = 60  # 1min (RPM/TPM expire key)
 
 
+def _get_backend_provider_from_model_cost_key(model_name: str) -> Optional[str]:
+    """Return the provider prefix for a backend model-cost key, when known."""
+    if "/" not in model_name:
+        return None
+    provider = model_name.split("/", 1)[0]
+    if provider in litellm.provider_list:
+        return provider
+    return None
+
+
 class Router:
     model_names: set = set()
     cache_responses: Optional[bool] = False
@@ -2897,7 +2907,10 @@ class Router:
                     # Request Number X, Model Number Y
                     _tasks.append(
                         _async_completion_no_exceptions_return_idx(
-                            model=model, idx=idx, messages=message, **kwargs  # type: ignore
+                            model=model,
+                            idx=idx,
+                            messages=message,
+                            **kwargs,  # type: ignore
                         )
                     )
             responses = await asyncio.gather(*_tasks)
@@ -3060,7 +3073,7 @@ class Router:
         self, model: str, messages: List[AllMessageValues], priority: int, stream: Literal[False] = False, **kwargs
     ) -> ModelResponse: 
         ...
-    
+
     @overload
     async def schedule_acompletion(
         self, model: str, messages: List[AllMessageValues], priority: int, stream: Literal[True], **kwargs
@@ -7208,6 +7221,9 @@ class Router:
             _shared_model_info = {
                 k: v for k, v in _model_info.items() if k not in _custom_pricing_fields
             }
+            _backend_provider = _get_backend_provider_from_model_cost_key(_model_name)
+            if _backend_provider is not None:
+                _shared_model_info["litellm_provider"] = _backend_provider
             _backend_alias_cost = {_model_name: _shared_model_info}
             if "responses/" in _model_name:
                 _stripped_model_name = _model_name.replace("responses/", "")
@@ -7232,8 +7248,7 @@ class Router:
                     re.compile(pattern)
                 except re.error as exc:
                     raise ValueError(
-                        f"Invalid regex in tag_regex for model '{deployment.model_name}': "
-                        f"{pattern!r} — {exc}"
+                        f"Invalid regex in tag_regex for model '{deployment.model_name}': {pattern!r} — {exc}"
                     ) from exc
 
             deployment = self._add_deployment(deployment=deployment)
@@ -7247,7 +7262,12 @@ class Router:
         except Exception as e:
             if self.ignore_invalid_deployments:
                 verbose_router_logger.exception(
-                    f"Error creating deployment: {e}, ignoring and continuing with other deployments."
+                    "Error creating deployment model_name=%s model=%s api_base=%s custom_llm_provider=%s: %s. ignoring and continuing with other deployments.",
+                    _model_name,
+                    _litellm_params.get("model"),
+                    _litellm_params.get("api_base"),
+                    _litellm_params.get("custom_llm_provider"),
+                    e,
                 )
                 return None
             else:
@@ -7491,8 +7511,7 @@ class Router:
 
         if deployment.model_name in self.adaptive_routers:
             raise ValueError(
-                f"Adaptive-router deployment {deployment.model_name} already exists. "
-                "Please use a different model name."
+                f"Adaptive-router deployment {deployment.model_name} already exists. Please use a different model name."
             )
 
         adaptive_router = AdaptiveRouter(
@@ -7916,6 +7935,9 @@ class Router:
         _shared_model_info = {
             k: v for k, v in _model_info_dict.items() if k not in _custom_pricing_fields
         }
+        _backend_provider = _get_backend_provider_from_model_cost_key(_model_name)
+        if _backend_provider is not None:
+            _shared_model_info["litellm_provider"] = _backend_provider
         _backend_alias_cost = {_model_name: _shared_model_info}
         if "responses/" in _model_name:
             _stripped_model_name = _model_name.replace("responses/", "")
@@ -8621,8 +8643,7 @@ class Router:
                 ):
                     model_group_info.supports_parallel_function_calling = True
                 if (
-                    model_info.get("supports_vision", None) is not None
-                    and model_info["supports_vision"] is True  # type: ignore
+                    model_info.get("supports_vision", None) is not None and model_info["supports_vision"] is True  # type: ignore
                 ):
                     model_group_info.supports_vision = True
                 if (
@@ -8642,8 +8663,7 @@ class Router:
                     model_group_info.supports_url_context = True
 
                 if (
-                    model_info.get("supports_reasoning", None) is not None
-                    and model_info["supports_reasoning"] is True  # type: ignore
+                    model_info.get("supports_reasoning", None) is not None and model_info["supports_reasoning"] is True  # type: ignore
                 ):
                     model_group_info.supports_reasoning = True
                 if (

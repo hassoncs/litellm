@@ -1,0 +1,29 @@
+version: 2
+project: hassoncs/litellm/mac-mini-runtime
+
+sources:
+  local: .hush.local
+
+targets:
+  - name: litellm-runtime
+    path: .
+    format: dotenv
+    include:
+      - LITELLM_MASTER_KEY
+      - LITELLM_SALT_KEY
+      - DATABASE_URL
+      - STORE_MODEL_IN_DB
+      - LITELLM_LOCAL_MODEL_COST_MAP
+      - OPENAI_API_KEY
+      - ANTHROPIC_API_KEY
+      - OPENROUTER_API_KEY
+      - OPENROUTER_API_KEY_FREELOOP_A
+      - OPENROUTER_API_KEY_FREELOOP_B
+      - OPENROUTER_API_KEY_FREELOOP_C
+      - OPENROUTER_API_KEY_FREELOOP_D
+      - OPENROUTER_API_KEY_FREELOOP_E
+      - BAILIAN_CODING_PLAN_API_KEY
+      - DARIO_API_KEY
+      - MINIMAX_CODING_PLAN_API_KEY
+      - OPENCODE_GO_API_KEY
+      - CHATGPT_TOKEN_DIR

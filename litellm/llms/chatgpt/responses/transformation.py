@@ -1,5 +1,6 @@
 import json
-from typing import Any, Optional
+import re
+from typing import Any, Dict, List, Optional
 
 from litellm.constants import STREAM_SSE_DONE_STRING
 from litellm.exceptions import AuthenticationError
@@ -22,9 +23,13 @@ from ..common_utils import (
     CHATGPT_API_BASE,
     GetAccessTokenError,
     ensure_chatgpt_session_id,
+    get_chatgpt_auth_file,
     get_chatgpt_default_headers,
     get_chatgpt_default_instructions,
 )
+
+CHATGPT_RESPONSE_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+CHATGPT_RESPONSE_NAME_INVALID_CHARS_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 
 
 class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
@@ -42,8 +47,9 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         model: str,
         litellm_params: Optional[GenericLiteLLMParams],
     ) -> dict:
+        auth_file = get_chatgpt_auth_file(litellm_params)
         try:
-            access_token = self.authenticator.get_access_token()
+            access_token = self.authenticator.get_access_token(auth_file=auth_file)
         except GetAccessTokenError as e:
             raise AuthenticationError(
                 model=model,
@@ -51,7 +57,7 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
                 message=str(e),
             )
 
-        account_id = self.authenticator.get_account_id()
+        account_id = self.authenticator.get_account_id(auth_file=auth_file)
         session_id = ensure_chatgpt_session_id(litellm_params)
         default_headers = get_chatgpt_default_headers(
             access_token, account_id, session_id
@@ -66,6 +72,8 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
         litellm_params: GenericLiteLLMParams,
         headers: dict,
     ) -> dict:
+        input = self.normalize_chatgpt_input(input)
+        input = self.sanitize_chatgpt_response_names(input)
         request = super().transform_responses_api_request(
             model,
             input,
@@ -73,6 +81,7 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
             litellm_params,
             headers,
         )
+        request["input"] = self.sanitize_chatgpt_response_names(request.get("input"))
         base_instructions = get_chatgpt_default_instructions()
         existing_instructions = request.get("instructions")
         if existing_instructions:
@@ -105,6 +114,41 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
 
         return {k: v for k, v in request.items() if k in allowed_keys}
 
+    @staticmethod
+    def normalize_chatgpt_input(
+        input_value: Any,
+    ) -> Any:
+        """ChatGPT Codex expects Responses API input as a list of input items."""
+        if isinstance(input_value, str):
+            return [
+                {
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": input_value}],
+                }
+            ]
+        return input_value
+
+    @staticmethod
+    def sanitize_chatgpt_response_name(name: str) -> str:
+        if CHATGPT_RESPONSE_NAME_RE.match(name):
+            return name
+        sanitized = CHATGPT_RESPONSE_NAME_INVALID_CHARS_RE.sub("_", name).strip("_")
+        return sanitized or "item"
+
+    @classmethod
+    def sanitize_chatgpt_response_names(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            return [cls.sanitize_chatgpt_response_names(item) for item in value]
+        if isinstance(value, dict):
+            sanitized: Dict[str, Any] = {}
+            for key, item in value.items():
+                if key == "name" and isinstance(item, str):
+                    sanitized[key] = cls.sanitize_chatgpt_response_name(item)
+                else:
+                    sanitized[key] = cls.sanitize_chatgpt_response_names(item)
+            return sanitized
+        return value
+
     def transform_response_api_response(
         self,
         model: str,
@@ -134,6 +178,8 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
 
         completed_response = None
         error_message = None
+        output_items_by_index: Dict[int, Any] = {}
+        output_text_by_index: Dict[int, str] = {}
         for chunk in body_text.splitlines():
             stripped_chunk = CustomStreamWrapper._strip_sse_data_from_chunk(chunk)
             if not stripped_chunk:
@@ -150,6 +196,18 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
             if not isinstance(parsed_chunk, dict):
                 continue
             event_type = parsed_chunk.get("type")
+            if event_type == ResponsesAPIStreamEvents.OUTPUT_ITEM_DONE:
+                item = parsed_chunk.get("item")
+                output_index = parsed_chunk.get("output_index", 0)
+                if isinstance(item, dict):
+                    output_items_by_index[int(output_index or 0)] = item
+                continue
+            if event_type == ResponsesAPIStreamEvents.OUTPUT_TEXT_DONE:
+                output_index = parsed_chunk.get("output_index", 0)
+                text = parsed_chunk.get("text")
+                if isinstance(text, str):
+                    output_text_by_index[int(output_index or 0)] = text
+                continue
             if event_type == ResponsesAPIStreamEvents.RESPONSE_COMPLETED:
                 response_payload = parsed_chunk.get("response")
                 if isinstance(response_payload, dict):
@@ -158,6 +216,28 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
                         response_payload["created_at"] = _safe_convert_created_field(
                             response_payload["created_at"]
                         )
+                    if not response_payload.get("output"):
+                        output_items: List[Any] = [
+                            output_items_by_index[index]
+                            for index in sorted(output_items_by_index)
+                        ]
+                        if not output_items and output_text_by_index:
+                            output_items = [
+                                {
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "content": [
+                                        {
+                                            "type": "output_text",
+                                            "text": output_text_by_index[index],
+                                            "annotations": [],
+                                        }
+                                    ],
+                                }
+                                for index in sorted(output_text_by_index)
+                            ]
+                        if output_items:
+                            response_payload["output"] = output_items
                     try:
                         completed_response = ResponsesAPIResponse(**response_payload)
                     except Exception:
@@ -203,4 +283,13 @@ class ChatGPTResponsesAPIConfig(OpenAIResponsesAPIConfig):
 
     def supports_native_websocket(self) -> bool:
         """ChatGPT does not support native WebSocket for Responses API"""
+        return False
+
+    def should_fake_stream(
+        self,
+        model: Optional[str],
+        stream: Optional[bool],
+        custom_llm_provider: Optional[str] = None,
+    ) -> bool:
+        """ChatGPT Codex requires stream=true in the provider request body."""
         return False

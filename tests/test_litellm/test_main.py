@@ -757,6 +757,21 @@ def test_responses_api_bridge_check_gpt_5_4_tools_without_reasoning_stays_chat()
     assert model_info.get("mode") != "responses"
 
 
+def test_responses_api_bridge_check_chatgpt_provider_always_routes_to_responses():
+    """ChatGPT-backed aliases must bridge /v1/chat/completions into Responses."""
+    from litellm.main import responses_api_bridge_check
+
+    with patch("litellm.main._get_model_info_helper") as mock_get_model_info:
+        mock_get_model_info.return_value = {"max_tokens": 128000}
+        model_info, model = responses_api_bridge_check(
+            model="openai/gpt-5.4",
+            custom_llm_provider="chatgpt",
+        )
+
+    assert model == "openai/gpt-5.4"
+    assert model_info.get("mode") == "responses"
+
+
 def test_responses_api_bridge_check_gpt_5_4_reasoning_summary_without_tools_routes_to_responses():
     """gpt-5.4+ with reasoning_effort + reasoningSummary but no tools should bridge (AI SDK)."""
     from litellm.main import responses_api_bridge_check

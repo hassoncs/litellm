@@ -1,0 +1,44 @@
+beforeCreate:
+  - ssh -o BatchMode=yes radbot@macmini.lan 'mkdir -p /Users/radbot/Services/litellm/source-sync /Users/radbot/Services/litellm/runtime'
+
+sync:
+  defaults:
+    mode: one-way-replica
+    flushOnCreate: true
+    ignore:
+      vcs: true
+      paths:
+        - .git
+        - .venv
+        - .pytest_cache
+        - .mypy_cache
+        - .ruff_cache
+        - .sisyphus
+        - __pycache__
+        - "*.pyc"
+        - .DS_Store
+        - tests
+        - ui
+        - docs
+        - enterprise
+        - cookbook
+        - dist
+        - .circleci
+        - .github
+        - ci_cd
+        - db_scripts
+        - logs
+        - .idea
+        - .vscode
+        - node_modules
+  mini-litellm:
+    alpha: .
+    beta: radbot@macmini.lan:/Users/radbot/Services/litellm/source-sync/litellm
+
+commands:
+  status: ./scripts/mac-mini-runtime.sh status
+  push-env: ./scripts/mac-mini-runtime.sh push-env
+  pull-env: ./scripts/mac-mini-runtime.sh pull-env
+  sync-recreate: ./scripts/mac-mini-runtime.sh sync-recreate
+  restart: ./scripts/mac-mini-runtime.sh restart
+  reconcile: ./scripts/mac-mini-runtime.sh reconcile
