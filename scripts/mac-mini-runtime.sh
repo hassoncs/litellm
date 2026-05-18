@@ -9,6 +9,8 @@ REMOTE_RUNTIME="$REMOTE_BASE/runtime"
 REMOTE_SOURCE_SYNC="$REMOTE_BASE/source-sync/litellm"
 REMOTE_LAUNCH_AGENT="${LITELLM_REMOTE_LAUNCH_AGENT:-/Users/radbot/Library/LaunchAgents/com.hassoncs.litellm.plist}"
 REMOTE_LAUNCH_LABEL="${LITELLM_REMOTE_LAUNCH_LABEL:-com.hassoncs.litellm}"
+REMOTE_TUNNEL_LAUNCH_AGENT="${LITELLM_REMOTE_TUNNEL_LAUNCH_AGENT:-/Users/radbot/Library/LaunchAgents/com.hassoncs.litellm-cloudflared.plist}"
+REMOTE_TUNNEL_LAUNCH_LABEL="${LITELLM_REMOTE_TUNNEL_LAUNCH_LABEL:-com.hassoncs.litellm-cloudflared}"
 SESSION_NAME="${LITELLM_MUTAGEN_SESSION_NAME:-mini-litellm}"
 LOCAL_SECRET_FILE="${LITELLM_LOCAL_SECRET_FILE:-$ROOT_DIR/.hush.local}"
 
@@ -42,6 +44,7 @@ ordered_env=(
   OPENROUTER_API_KEY_FREELOOP_E
   BAILIAN_CODING_PLAN_API_KEY
   DARIO_API_KEY
+  LITELLM_CLOUDFLARE_TUNNEL_TOKEN
   MINIMAX_CODING_PLAN_API_KEY
   OPENCODE_GO_API_KEY
   CHATGPT_TOKEN_DIR
@@ -59,6 +62,120 @@ Commands:
   restart        Restart the Mac mini LiteLLM LaunchAgent
   reconcile      pull-env if needed, then push-env, sync-recreate, restart, status
 EOF
+}
+
+install_remote_assets() {
+  local tmpdir
+  tmpdir="$(mktemp -d)"
+
+  cat >"$tmpdir/run-litellm.sh" <<'EOF'
+#!/usr/bin/env zsh
+set -euo pipefail
+
+BASE="${LITELLM_REMOTE_BASE:-/Users/radbot/Services/litellm}"
+RUNTIME="$BASE/runtime"
+
+cd "$RUNTIME"
+set -a
+source "$RUNTIME/.env"
+set +a
+
+exec "$BASE/.venv/bin/litellm" --host 127.0.0.1 --port 4000 --config "$RUNTIME/config.yaml"
+EOF
+
+  cat >"$tmpdir/run-litellm-cloudflared.sh" <<'EOF'
+#!/usr/bin/env zsh
+set -euo pipefail
+
+BASE="${LITELLM_REMOTE_BASE:-/Users/radbot/Services/litellm}"
+RUNTIME="$BASE/runtime"
+
+cd "$RUNTIME"
+set -a
+source "$RUNTIME/.env"
+set +a
+
+TOKEN="${LITELLM_CLOUDFLARE_TUNNEL_TOKEN:-}"
+if [[ -z "$TOKEN" ]]; then
+  printf '%s\n' 'LITELLM_CLOUDFLARE_TUNNEL_TOKEN is required to run the LiteLLM Cloudflare tunnel.' >&2
+  exit 1
+fi
+
+if ! command -v cloudflared >/dev/null 2>&1; then
+  printf '%s\n' 'cloudflared is not installed on this host.' >&2
+  exit 1
+fi
+
+exec cloudflared tunnel --no-autoupdate run --token "$TOKEN"
+EOF
+
+  cat >"$tmpdir/com.hassoncs.litellm.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.hassoncs.litellm</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/radbot/Services/litellm/run-litellm.sh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/radbot/Services/litellm/runtime</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/radbot/Services/litellm/logs/litellm.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/radbot/Services/litellm/logs/litellm.err.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/radbot/Services/litellm/.venv/bin:/opt/homebrew/bin:/opt/homebrew/opt/postgresql@16/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+</dict>
+</plist>
+EOF
+
+  cat >"$tmpdir/com.hassoncs.litellm-cloudflared.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.hassoncs.litellm-cloudflared</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/radbot/Services/litellm/run-litellm-cloudflared.sh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/radbot/Services/litellm/runtime</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/radbot/Services/litellm/logs/litellm-cloudflared.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/radbot/Services/litellm/logs/litellm-cloudflared.err.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+</dict>
+</plist>
+EOF
+
+  ssh_remote "mkdir -p '$REMOTE_BASE' '$REMOTE_RUNTIME' '$REMOTE_BASE/logs' '/Users/radbot/Library/LaunchAgents'"
+  scp -q "$tmpdir/run-litellm.sh" "$REMOTE_HOST:$REMOTE_BASE/run-litellm.sh"
+  scp -q "$tmpdir/run-litellm-cloudflared.sh" "$REMOTE_HOST:$REMOTE_BASE/run-litellm-cloudflared.sh"
+  scp -q "$tmpdir/com.hassoncs.litellm.plist" "$REMOTE_HOST:$REMOTE_LAUNCH_AGENT"
+  scp -q "$tmpdir/com.hassoncs.litellm-cloudflared.plist" "$REMOTE_HOST:$REMOTE_TUNNEL_LAUNCH_AGENT"
+  ssh_remote "chmod 700 '$REMOTE_BASE/run-litellm.sh' '$REMOTE_BASE/run-litellm-cloudflared.sh' && chmod 644 '$REMOTE_LAUNCH_AGENT' '$REMOTE_TUNNEL_LAUNCH_AGENT'"
+  rm -rf "$tmpdir"
 }
 
 ssh_remote() {
@@ -142,6 +259,7 @@ ordered = [
     "OPENROUTER_API_KEY_FREELOOP_E",
     "BAILIAN_CODING_PLAN_API_KEY",
     "DARIO_API_KEY",
+    "LITELLM_CLOUDFLARE_TUNNEL_TOKEN",
     "MINIMAX_CODING_PLAN_API_KEY",
     "OPENCODE_GO_API_KEY",
     "CHATGPT_TOKEN_DIR",
@@ -204,13 +322,18 @@ sync_recreate() {
 }
 
 restart_runtime() {
+  install_remote_assets
   ssh_remote "
     set -euo pipefail
     uid=\$(id -u)
     label='$REMOTE_LAUNCH_LABEL'
     plist='$REMOTE_LAUNCH_AGENT'
+    tunnel_label='$REMOTE_TUNNEL_LAUNCH_LABEL'
+    tunnel_plist='$REMOTE_TUNNEL_LAUNCH_AGENT'
+    tunnel_enabled=0
     domain=\"gui/\$uid\"
     service=\"\$domain/\$label\"
+    tunnel_service=\"\$domain/\$tunnel_label\"
 
     if ! launchctl print \"\$service\" >/dev/null 2>&1; then
       if [[ ! -f \"\$plist\" ]]; then
@@ -222,6 +345,21 @@ restart_runtime() {
     fi
 
     launchctl kickstart -k \"\$service\"
+
+    if grep -q '^LITELLM_CLOUDFLARE_TUNNEL_TOKEN=' '$REMOTE_RUNTIME/.env'; then
+      tunnel_enabled=1
+      if ! launchctl print \"\$tunnel_service\" >/dev/null 2>&1; then
+        if [[ ! -f \"\$tunnel_plist\" ]]; then
+          echo \"Missing LaunchAgent plist: \$tunnel_plist\" >&2
+          exit 1
+        fi
+        launchctl bootstrap \"\$domain\" \"\$tunnel_plist\"
+        launchctl enable \"\$tunnel_service\" || true
+      fi
+      launchctl kickstart -k \"\$tunnel_service\"
+    elif launchctl print \"\$tunnel_service\" >/dev/null 2>&1; then
+      launchctl bootout \"\$tunnel_service\" || true
+    fi
   "
 }
 
@@ -232,14 +370,22 @@ status() {
   echo "== Remote service =="
   ssh_remote "
     service=\"gui/\$(id -u)/$REMOTE_LAUNCH_LABEL\"
+    tunnel_service=\"gui/\$(id -u)/$REMOTE_TUNNEL_LAUNCH_LABEL\"
     launchctl print \"\$service\" 2>/dev/null | sed -n '1,80p' || {
       echo \"\$service is not loaded\"
       echo \"Run ./scripts/mac-mini-runtime.sh restart to bootstrap it.\"
+    }
+    echo
+    launchctl print \"\$tunnel_service\" 2>/dev/null | sed -n '1,60p' || {
+      echo \"\$tunnel_service is not loaded\"
     }
   "
   echo
   echo "== Remote listeners =="
   ssh_remote "lsof -nP -iTCP:4000 -sTCP:LISTEN 2>/dev/null | sed -n '1,20p'"
+  echo
+  echo "== Cloudflared =="
+  ssh_remote "pgrep -fal cloudflared || true"
   echo
   echo "== Local Hush inputs =="
   if [[ -f "$LOCAL_SECRET_FILE" ]]; then
