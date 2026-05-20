@@ -585,7 +585,12 @@ async def test_async_router_context_window_fallback(sync_mode):
             },
         ]
 
-        router = Router(model_list=model_list, set_verbose=True, context_window_fallbacks=[{"gpt-4": ["gpt-4-turbo"]}], num_retries=0)  # type: ignore
+        router = Router(
+            model_list=model_list,
+            set_verbose=True,
+            context_window_fallbacks=[{"gpt-4": ["gpt-4-turbo"]}],
+            num_retries=0,
+        )  # type: ignore
         if sync_mode is False:
             response = await router.acompletion(
                 model="gpt-4",
@@ -752,6 +757,112 @@ def test_router_context_window_check_pre_call_check():
         pytest.fail(f"Got unexpected exception on router! - {str(e)}")
 
 
+def test_router_context_window_check_pre_call_check_responses_input_instructions():
+    """
+    Responses API requests can carry the large prompt in `input` + `instructions`
+    instead of `messages`. Pre-call checks should still filter out the smaller
+    context deployment before the upstream call.
+    """
+    import os
+
+    from large_text import text
+
+    litellm.set_verbose = False
+
+    try:
+        model_list = [
+            {
+                "model_name": "miniqwen",
+                "litellm_params": {
+                    "model": "azure/gpt-4.1-mini",
+                    "api_key": os.getenv("AZURE_AI_API_KEY"),
+                    "api_version": os.getenv("AZURE_API_VERSION"),
+                    "api_base": os.getenv("AZURE_AI_API_BASE"),
+                    "base_model": "azure/gpt-35-turbo",
+                    "mock_response": "minimax-path",
+                },
+                "model_info": {"max_input_tokens": 100},
+            },
+            {
+                "model_name": "miniqwen",
+                "litellm_params": {
+                    "model": "gpt-3.5-turbo-1106",
+                    "api_key": os.getenv("OPENAI_API_KEY"),
+                    "mock_response": "qwen-path",
+                },
+                "model_info": {"max_input_tokens": 1000000},
+            },
+        ]
+
+        router = Router(
+            model_list=model_list,
+            set_verbose=True,
+            enable_pre_call_checks=True,
+            num_retries=0,
+        )  # type: ignore
+
+        deployment = router.get_available_deployment(
+            model="miniqwen",
+            messages=None,
+            input="hi",
+            request_kwargs={"input": "hi", "instructions": text},
+        )
+
+        assert deployment["litellm_params"]["mock_response"] == "qwen-path"
+    except Exception as e:
+        pytest.fail(f"Got unexpected exception on router! - {str(e)}")
+
+
+def test_router_responses_pre_call_check_responses_input_instructions():
+    """The generic Responses router path should route away from the smaller context deployment."""
+    from large_text import text
+
+    model_list = [
+        {
+            "model_name": "miniqwen",
+            "litellm_params": {
+                "model": "azure/gpt-4.1-mini",
+                "api_key": os.getenv("AZURE_AI_API_KEY"),
+                "api_version": os.getenv("AZURE_API_VERSION"),
+                "api_base": os.getenv("AZURE_AI_API_BASE"),
+                "base_model": "azure/gpt-35-turbo",
+            },
+            "model_info": {"max_input_tokens": 100},
+        },
+        {
+            "model_name": "miniqwen",
+            "litellm_params": {
+                "model": "gpt-3.5-turbo-1106",
+                "api_key": os.getenv("OPENAI_API_KEY"),
+            },
+            "model_info": {"max_input_tokens": 1000000},
+        },
+    ]
+
+    fake_response = {"id": "resp_test"}
+
+    recorded_kwargs = {}
+
+    def fake_responses(**kwargs):
+        recorded_kwargs.update(kwargs)
+        return fake_response
+
+    with patch("litellm.responses", new=fake_responses):
+        router = Router(
+            model_list=model_list,
+            set_verbose=True,
+            enable_pre_call_checks=True,
+            num_retries=0,
+        )  # type: ignore
+
+        response = router.responses(model="miniqwen", input="hi", instructions=text)
+
+        assert response == fake_response
+        assert recorded_kwargs["model"] == "gpt-3.5-turbo-1106"
+        assert recorded_kwargs["input"] == "hi"
+        assert recorded_kwargs["instructions"] == text
+
+
 def test_router_context_window_check_pre_call_check_out_group():
     """
     - Give 2 gpt-3.5-turbo model groups with different context windows (4k vs. 16k)
@@ -787,7 +898,13 @@ def test_router_context_window_check_pre_call_check_out_group():
             },
         ]
 
-        router = Router(model_list=model_list, set_verbose=True, enable_pre_call_checks=True, num_retries=0, context_window_fallbacks=[{"gpt-3.5-turbo-small": ["gpt-3.5-turbo-large"]}])  # type: ignore
+        router = Router(
+            model_list=model_list,
+            set_verbose=True,
+            enable_pre_call_checks=True,
+            num_retries=0,
+            context_window_fallbacks=[{"gpt-3.5-turbo-small": ["gpt-3.5-turbo-large"]}],
+        )  # type: ignore
 
         response = router.completion(
             model="gpt-3.5-turbo-small",
@@ -1798,9 +1915,7 @@ async def test_is_proxy_set():
     )
 
     _deployment = llm_router.get_deployment(model_id="1")
-    model_client: AsyncAzureOpenAI = llm_router._get_client(
-        deployment=_deployment, kwargs={}, client_type="async"
-    )  # type: ignore
+    model_client: AsyncAzureOpenAI = llm_router._get_client(deployment=_deployment, kwargs={}, client_type="async")  # type: ignore
 
     assert check_proxy(client=model_client._client)
 
