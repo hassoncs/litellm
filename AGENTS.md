@@ -152,6 +152,13 @@ When opening issues or pull requests, follow these templates:
 3. **Performance Tests**: Load testing for high-throughput scenarios
 4. **Integration Tests**: End-to-end workflows including tool calling
 
+## GIT AND SHIP POLICY
+
+- When an agent makes a real fix or other durable repo change, verifies it, and believes it is ready, the default repo policy is to commit and push without asking for permission.
+- Do not wait for a follow-up like "commit this" or "push this" once the change is verified.
+- Keep commits atomic in dirty worktrees: stage and commit only the coherent verified slice, and leave unrelated existing changes untouched.
+- For runtime-affecting LiteLLM changes, do not stop at push. Deploy the verified change to the Mac mini runtime and confirm health before calling it done.
+
 ## DOCUMENTATION
 
 - Keep documentation in sync with code changes
